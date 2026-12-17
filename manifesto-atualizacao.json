@@ -1,0 +1,6 @@
+{
+  "versao": "3.1.0",
+  "zip_url": "https://github.com/SEU-USUARIO/carteirinha-dock/releases/download/v3.1.0/CarteirinhaDock-3.1.0.zip",
+  "sha256": "COLE_O_SHA256_DO_ZIP_AQUI",
+  "notas": "Botao Ver erro completo com log, diagnostico OCR e atualizacao automatica sem instalador."
+}

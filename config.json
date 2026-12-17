@@ -1,0 +1,6 @@
+{
+  "template": "{saudacao}, {nome}. Tudo bem? Me chamo Thiago, do *Grupo RCaldas*. O motivo do contato é para sinalizar que o seu *SEGURO AUTO - {seguradora}* vinculado ao veículo *{veiculo}* de placa *{placa}* está efetivado. Obrigado por confiar em nós! 🤝🏻\nEstarei enviando aqui a sua carteirinha para caso precise entrar em contato referente a suporte ou assistências.\nOBS: Basta clicar na imagem para ter acesso ou baixar a sua carteirinha",
+  "update_url": "https://github.com/dev-thiagocosta/carteirinha-dock/releases/latest/download/manifest.json",
+  "atlas_titulo": "ACOMP. 1ª PAGAMENTO - VENC. ({data})",
+  "atlas_comentario": "{forma_pagamento}\nAPÓLICE/CARTEIRINHA ENVIADOS AO CLIENTE"
+}

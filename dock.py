@@ -41,7 +41,7 @@ BASE = Path(__file__).resolve().parent
 RAIZ = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE
 LOG_DIR = RAIZ / "logs"
 LOG_ARQUIVO = LOG_DIR / "carteirinha-dock.log"
-VERSAO = "3.2.1"
+VERSAO = "3.2.2"
 
 
 def registrar_log(nivel, mensagem):

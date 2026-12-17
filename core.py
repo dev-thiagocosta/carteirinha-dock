@@ -1,6 +1,7 @@
 """Nucleo local: OCR + extracao + mensagem. Sem interface."""
 import hashlib
 import json
+import os
 import re
 import sys
 import unicodedata
@@ -219,14 +220,15 @@ def ocr_da_imagem(img) -> str:
         (r / "tessdata" for r in raizes if (r / "tessdata" / "por.traineddata").exists()),
         None,
     )
-    config = f'--tessdata-dir "{tessdata_local}"' if tessdata_local else ""
+    # Nao usar --tessdata-dir com aspas: o pytesseract quebra o caminho com
+    # espacos (ex.: "Thiago Costa") e o Tesseract procura a pasta com aspas.
+    # TESSDATA_PREFIX no ambiente resolve sem passar pelo parsing de argumentos.
+    if tessdata_local:
+        os.environ["TESSDATA_PREFIX"] = str(tessdata_local)
     try:
-        return pytesseract.image_to_string(img, lang="por+eng", config=config)
+        return pytesseract.image_to_string(img, lang="por+eng")
     except Exception:
-        try:
-            return pytesseract.image_to_string(img, config=config)
-        except Exception:
-            return pytesseract.image_to_string(img)
+        return pytesseract.image_to_string(img, lang="eng")
 
 
 

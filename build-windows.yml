@@ -1,0 +1,80 @@
+name: Build Carteirinha Dock (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dependencias
+        run: |
+          py -m pip install --upgrade pip
+          py -m pip install PySide6-Essentials Pillow pytesseract pynput pyinstaller
+
+      - name: Tesseract + OCR portugues (empacotados no app)
+        shell: pwsh
+        run: |
+          choco install tesseract -y --no-progress
+          New-Item -ItemType Directory -Force tesseract, tessdata | Out-Null
+          Copy-Item "C:\Program Files\Tesseract-OCR\tesseract.exe" tesseract\
+          Copy-Item "C:\Program Files\Tesseract-OCR\*.dll" tesseract\
+          foreach ($idioma in "por", "eng") {
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/$idioma.traineddata" -OutFile "tessdata\$idioma.traineddata"
+          }
+
+      - name: Gerar CarteirinhaDock.exe (sem console)
+        run: py -m PyInstaller CarteirinhaDock.spec
+
+      - name: Gerar instalador
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" instalador.iss
+
+      - name: Pacote de atualizacao + manifesto
+        shell: pwsh
+        run: |
+          $versao = "${{ github.ref_name }}".TrimStart("v")
+          if (-not $versao -or $versao -eq "main") { $versao = "3.1.0" }
+          $zip = "CarteirinhaDock-$versao.zip"
+          Compress-Archive -Path "dist\CarteirinhaDock\*" -DestinationPath $zip -Force
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          $manifesto = [ordered]@{
+            versao = $versao
+            zip_url = "https://github.com/${{ github.repository }}/releases/download/v$versao/$zip"
+            sha256 = $sha
+            notas = "Atualizacao automatica do Carteirinha Dock."
+          }
+          $manifesto | ConvertTo-Json | Set-Content manifest.json -Encoding utf8
+          Get-Content manifest.json
+
+      - name: Publicar artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: CarteirinhaDock
+          path: |
+            dist-instalador/CarteirinhaDock-Setup.exe
+            CarteirinhaDock-*.zip
+            manifest.json
+
+      - name: Publicar release (em tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist-instalador/CarteirinhaDock-Setup.exe
+            CarteirinhaDock-*.zip
+            manifest.json
+          generate_release_notes: true

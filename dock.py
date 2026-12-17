@@ -41,7 +41,7 @@ BASE = Path(__file__).resolve().parent
 RAIZ = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE
 LOG_DIR = RAIZ / "logs"
 LOG_ARQUIVO = LOG_DIR / "carteirinha-dock.log"
-VERSAO = "3.2.0"
+VERSAO = "3.2.1"
 
 
 def registrar_log(nivel, mensagem):
@@ -763,6 +763,8 @@ class Dock(QWidget):
             self.processar_manual()
         elif acao == "copiar":
             self.copiar()
+        elif acao == "sair_atualizar":
+            QTimer.singleShot(400, QApplication.quit)
 
     def registrar_evento(self, tipo, detalhe):
         self.eventos.append({
@@ -947,7 +949,8 @@ class Dock(QWidget):
              "-PidAntigo", str(os.getpid()), "-Origem", str(origem),
              "-Destino", str(RAIZ)],
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        QTimer.singleShot(600, QApplication.quit)
+        # Fechar pela thread da interface: QTimer em thread de trabalho nao dispara.
+        self.ponte.comando.emit("sair_atualizar")
         return {"ok": True, "atualizado": False, "nova_versao": nova,
                 "proximo_passo": "Atualizacao baixada; o dock vai fechar, aplicar e reabrir sozinho."}
 

@@ -28,10 +28,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, Signal, QObject
-from PySide6.QtGui import QGuiApplication, QImage
+from PySide6.QtGui import QGuiApplication, QImage, QIcon, QPixmap, QPainter, QColor, QAction
 from PySide6.QtWidgets import (
     QApplication, QWidget, QFrame, QLabel, QPushButton, QLineEdit,
     QTextEdit, QHBoxLayout, QVBoxLayout, QSizeGrip, QComboBox, QDialog,
+    QProgressBar, QCheckBox, QSystemTrayIcon, QMenu,
 )
 
 import core
@@ -40,7 +41,7 @@ BASE = Path(__file__).resolve().parent
 RAIZ = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE
 LOG_DIR = RAIZ / "logs"
 LOG_ARQUIVO = LOG_DIR / "carteirinha-dock.log"
-VERSAO = "3.1.1"
+VERSAO = "3.2.0"
 
 
 def registrar_log(nivel, mensagem):
@@ -54,41 +55,48 @@ API_PORTA = 8765
 
 ESTILO = """
 QFrame#container {
-    background: rgba(12, 12, 16, 238);
-    border: 1px solid rgba(255, 255, 255, 42);
-    border-radius: 22px;
+    background: rgba(16, 16, 20, 242);
+    border: 1px solid rgba(255, 255, 255, 26);
+    border-radius: 18px;
 }
 QLabel { color: #f5f5f7; font-family: "Segoe UI"; background: transparent; }
 QLabel#status { color: #a1a1aa; font-size: 12px; }
 QLabel#titulo { font-size: 14px; font-weight: 700; }
 QLabel#rotulo { color: #a1a1aa; font-size: 12px; }
 QPushButton {
-    color: #f5f5f7; background: rgba(255,255,255,22);
-    border: 1px solid rgba(255,255,255,38); border-radius: 14px;
-    padding: 7px 14px; font-family: "Segoe UI"; font-size: 12px;
+    color: #e4e4e7; background: transparent;
+    border: 1px solid rgba(255,255,255,24); border-radius: 10px;
+    padding: 6px 12px; font-family: "Segoe UI"; font-size: 12px;
 }
-QPushButton:hover { background: rgba(255,255,255,42); }
+QPushButton:hover { background: rgba(255,255,255,18); }
+QPushButton:disabled { color: #71717a; }
 QPushButton#primario { background: #f5f5f7; color: #0c0c10; font-weight: 700; border: none; }
 QPushButton#primario:hover { background: #ffffff; }
 QPushButton#fechar { background: transparent; border: none; color: #a1a1aa; padding: 4px 8px; }
 QPushButton#fechar:hover { color: #ffffff; }
 QLineEdit, QTextEdit {
-    color: #f5f5f7; background: rgba(255,255,255,14);
-    border: 1px solid rgba(255,255,255,30); border-radius: 12px;
-    padding: 7px 10px; font-family: "Segoe UI"; font-size: 13px;
+    color: #f5f5f7; background: rgba(255,255,255,8);
+    border: 1px solid rgba(255,255,255,18); border-radius: 10px;
+    padding: 6px 10px; font-family: "Segoe UI"; font-size: 13px;
     selection-background-color: #3b82f6;
 }
 QLineEdit:focus, QTextEdit:focus { border: 1px solid rgba(255,255,255,90); }
 QComboBox {
-    color: #f5f5f7; background: rgba(255,255,255,14);
-    border: 1px solid rgba(255,255,255,30); border-radius: 12px;
-    padding: 7px 10px; font-family: "Segoe UI"; font-size: 13px;
+    color: #f5f5f7; background: rgba(255,255,255,8);
+    border: 1px solid rgba(255,255,255,18); border-radius: 10px;
+    padding: 6px 10px; font-family: "Segoe UI"; font-size: 13px;
 }
 QComboBox QAbstractItemView {
     color: #f5f5f7; background: #17171d; border: 1px solid rgba(255,255,255,40);
     selection-background-color: rgba(255,255,255,30);
 }
 QLabel#atlas { color: #e4e4e7; font-size: 12px; }
+QCheckBox { color: #e4e4e7; font-family: "Segoe UI"; font-size: 12px; background: transparent; }
+QProgressBar {
+    background: rgba(255,255,255,12); border: none; border-radius: 3px;
+    height: 6px; text-align: center; color: transparent;
+}
+QProgressBar::chunk { background: #f5f5f7; border-radius: 3px; }
 """
 
 
@@ -98,6 +106,7 @@ class Ponte(QObject):
     ocr_erro = Signal(str)
     comando = Signal(str)
     config_alterada = Signal()
+    atualizacao = Signal(str, int)
 
 
 class Toast(QWidget):
@@ -151,8 +160,10 @@ class Dock(QWidget):
         self.ponte.ocr_erro.connect(self._falhar)
         self.ponte.comando.connect(self._executar_comando)
         self.ponte.config_alterada.connect(self._recarregar_config)
+        self.ponte.atualizacao.connect(self._progresso_atualizacao)
 
         self._montar()
+        self._iniciar_bandeja()
         self._posicionar_inicial()
         self.atualizar_mensagem()
         self.atualizar_atlas()
@@ -201,13 +212,19 @@ class Dock(QWidget):
         btn_ler.clicked.connect(lambda: self.processar_manual())
         self.btn_toggle = QPushButton("Abrir")
         self.btn_toggle.clicked.connect(self.alternar)
+        btn_config = QPushButton("⚙")
+        btn_config.setObjectName("fechar")
+        btn_config.setToolTip("Configurações")
+        btn_config.clicked.connect(self.abrir_configuracoes)
         btn_fechar = QPushButton("✕")
         btn_fechar.setObjectName("fechar")
-        btn_fechar.clicked.connect(QApplication.quit)
+        btn_fechar.setToolTip("Minimizar para a bandeja")
+        btn_fechar.clicked.connect(self.minimizar_bandeja)
         topo.addWidget(self.ponto)
         topo.addLayout(textos, 1)
         topo.addWidget(btn_ler)
         topo.addWidget(self.btn_toggle)
+        topo.addWidget(btn_config)
         topo.addWidget(btn_fechar)
         layout.addLayout(topo)
 
@@ -304,16 +321,22 @@ class Dock(QWidget):
         self.btn_erro.hide()
         btn_log = QPushButton("Copiar log")
         btn_log.clicked.connect(self.copiar_log)
-        btn_atualizar = QPushButton("Buscar atualização")
-        btn_atualizar.clicked.connect(self.buscar_atualizacao)
+        self.btn_atualizar = QPushButton("Buscar atualização")
+        self.btn_atualizar.clicked.connect(self.buscar_atualizacao)
         versao_lbl = QLabel(f"v{VERSAO}")
         versao_lbl.setObjectName("status")
         rodape.addWidget(self.btn_erro)
         rodape.addWidget(btn_log)
-        rodape.addWidget(btn_atualizar)
+        rodape.addWidget(self.btn_atualizar)
         rodape.addStretch(1)
         rodape.addWidget(versao_lbl)
         painel_layout.addLayout(rodape)
+        self.barra_atualizacao = QProgressBar()
+        self.barra_atualizacao.setRange(0, 100)
+        self.barra_atualizacao.setValue(0)
+        self.barra_atualizacao.setTextVisible(False)
+        self.barra_atualizacao.hide()
+        painel_layout.addWidget(self.barra_atualizacao)
         layout.addWidget(self.painel, 1)
         self.painel.hide()
 
@@ -432,7 +455,20 @@ class Dock(QWidget):
 
         def trabalho():
             try:
-                dados = core.extrair(core.ocr_da_imagem(img))
+                try:
+                    dados = core.extrair(core.ocr_da_imagem(img))
+                except Exception:
+                    dados = {}
+                faltando = [c for c in ("nome", "seguradora", "veiculo", "placa")
+                            if not dados.get(c)]
+                if faltando and self.config.get("usar_ia", True) \
+                        and (self.config.get("openai_api_key") or "").strip():
+                    ia = core.extrair_ia(img, self.config)
+                    for chave, valor in ia.items():
+                        if valor and not dados.get(chave):
+                            dados[chave] = valor
+                if not dados:
+                    raise RuntimeError("OCR nao leu o print e a IA nao esta configurada.")
                 self.ponte.ocr_pronto.emit(dados, automatico)
             except Exception as exc:
                 self.ponte.ocr_erro.emit(traceback.format_exc())
@@ -527,13 +563,155 @@ class Dock(QWidget):
         self.copiar_texto(texto, "Log copiado (últimas 300 linhas).")
 
     def buscar_atualizacao(self):
+        self.expandir()
+        self.btn_atualizar.setEnabled(False)
+        self.barra_atualizacao.setRange(0, 0)  # animacao indeterminada
+        self.barra_atualizacao.show()
         self.status.setText("Buscando atualização…")
         def trabalho():
-            resultado = self.verificar_atualizacao()
+            resultado = self.verificar_atualizacao(
+                progresso=lambda texto, pct: self.ponte.atualizacao.emit(texto, pct))
             registrar_log("INFO", f"Verificação de atualização: {resultado}")
             if resultado.get("atualizado"):
-                self.ponte.comando.emit("expandir")
+                self.ponte.atualizacao.emit(
+                    f"Você já está na versão mais recente (v{VERSAO}).", 100)
+            elif resultado.get("ok"):
+                self.ponte.atualizacao.emit(
+                    f"Atualização v{resultado.get('nova_versao')} baixada. "
+                    "O dock vai fechar, aplicar e reabrir sozinho.", 100)
+            else:
+                self.ponte.atualizacao.emit(
+                    "Não consegui atualizar: " + str(resultado.get("motivo", "erro")), 100)
         threading.Thread(target=trabalho, daemon=True).start()
+
+    def _progresso_atualizacao(self, texto, pct):
+        self.status.setText(texto)
+        if pct >= 100:
+            self.barra_atualizacao.setRange(0, 100)
+            self.barra_atualizacao.setValue(100)
+            self.btn_atualizar.setEnabled(True)
+            QTimer.singleShot(2500, self.barra_atualizacao.hide)
+        elif pct > 0:
+            self.barra_atualizacao.setRange(0, 100)
+            self.barra_atualizacao.setValue(pct)
+
+    # ---------- bandeja / minimizar ----------
+    def _icone_bandeja(self):
+        pix = QPixmap(64, 64)
+        pix.fill(Qt.transparent)
+        pintor = QPainter(pix)
+        pintor.setRenderHint(QPainter.Antialiasing)
+        pintor.setBrush(QColor("#f5f5f7"))
+        pintor.setPen(Qt.NoPen)
+        pintor.drawRoundedRect(4, 18, 56, 28, 14, 14)
+        pintor.setBrush(QColor("#4ade80"))
+        pintor.drawEllipse(14, 27, 10, 10)
+        pintor.end()
+        return QIcon(pix)
+
+    def _iniciar_bandeja(self):
+        self.bandeja = None
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        self.bandeja = QSystemTrayIcon(self._icone_bandeja(), self)
+        self.bandeja.setToolTip("Carteirinha Dock")
+        menu = QMenu()
+        for rotulo, acao in [("Abrir", self.mostrar_da_bandeja),
+                             ("Ler print", lambda: (self.mostrar_da_bandeja(),
+                                                    self.processar_manual())),
+                             ("Configurações", self.abrir_configuracoes),
+                             ("Buscar atualização", self.buscar_atualizacao),
+                             ("Sair", QApplication.quit)]:
+            item = QAction(rotulo, self)
+            item.triggered.connect(acao)
+            menu.addAction(item)
+        self.bandeja.setContextMenu(menu)
+        self.bandeja.activated.connect(
+            lambda motivo: self.mostrar_da_bandeja()
+            if motivo in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) else None)
+        self.bandeja.show()
+
+    def minimizar_bandeja(self):
+        self.hide()
+        if self.bandeja is not None:
+            self.bandeja.showMessage(
+                "Carteirinha Dock",
+                "Minimizado para a bandeja. Continuo detectando prints; "
+                "clique no ícone para abrir.",
+                QSystemTrayIcon.Information, 3000)
+
+    def mostrar_da_bandeja(self):
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, evento):
+        evento.ignore()
+        self.minimizar_bandeja()
+
+    # ---------- configuracoes ----------
+    def abrir_configuracoes(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Configurações — Carteirinha Dock")
+        dlg.resize(520, 340)
+        dlg.setStyleSheet(ESTILO + "QDialog{background:#101014;}")
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(10)
+        titulo = QLabel("Inteligência artificial (OpenAI)")
+        titulo.setObjectName("titulo")
+        lay.addWidget(titulo)
+        ajuda = QLabel("Com a chave, quando o OCR local não ler algum campo, "
+                       "a imagem é enviada para a OpenAI completar nome, "
+                       "seguradora, veículo e placa. A chave fica salva só "
+                       "neste computador, no config.json.")
+        ajuda.setObjectName("status")
+        ajuda.setWordWrap(True)
+        lay.addWidget(ajuda)
+        rotulo_chave = QLabel("Chave da OpenAI")
+        rotulo_chave.setObjectName("rotulo")
+        lay.addWidget(rotulo_chave)
+        campo_chave = QLineEdit(self.config.get("openai_api_key", ""))
+        campo_chave.setEchoMode(QLineEdit.Password)
+        campo_chave.setPlaceholderText("sk-...")
+        lay.addWidget(campo_chave)
+        rotulo_modelo = QLabel("Modelo")
+        rotulo_modelo.setObjectName("rotulo")
+        lay.addWidget(rotulo_modelo)
+        campo_modelo = QComboBox()
+        campo_modelo.setEditable(True)
+        campo_modelo.addItems(["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"])
+        campo_modelo.setCurrentText(self.config.get("openai_model", "gpt-4o-mini"))
+        lay.addWidget(campo_modelo)
+        chk_ia = QCheckBox("Usar IA quando o OCR não ler todos os campos")
+        chk_ia.setChecked(bool(self.config.get("usar_ia", True)))
+        lay.addWidget(chk_ia)
+        botoes = QHBoxLayout()
+        btn_salvar = QPushButton("Salvar")
+        btn_salvar.setObjectName("primario")
+        btn_cancelar = QPushButton("Cancelar")
+        btn_cancelar.clicked.connect(dlg.close)
+        def salvar():
+            self.config["openai_api_key"] = campo_chave.text().strip()
+            self.config["openai_model"] = campo_modelo.currentText().strip() or "gpt-4o-mini"
+            self.config["usar_ia"] = chk_ia.isChecked()
+            try:
+                core.salvar_config(self.config)
+                self.status.setText("Configurações salvas.")
+                registrar_log("INFO", "Configuracoes salvas (chave OpenAI "
+                              + ("definida" if self.config["openai_api_key"] else "vazia") + ").")
+            except Exception:
+                registrar_log("ERRO", "Falha ao salvar config:\n" + traceback.format_exc())
+                self.status.setText("Não consegui salvar as configurações. Veja o log.")
+            dlg.close()
+        btn_salvar.clicked.connect(salvar)
+        botoes.addWidget(btn_salvar)
+        botoes.addWidget(btn_cancelar)
+        botoes.addStretch(1)
+        lay.addLayout(botoes)
+        self.dialogo_config = dlg
+        dlg.show()
+        dlg.raise_()
 
     # ---------- mensagem ----------
     def atualizar_mensagem(self):
@@ -697,7 +875,7 @@ class Dock(QWidget):
         except OSError:
             self.registrar_evento("api_indisponivel", f"Porta {API_PORTA} ocupada.")
 
-    def verificar_atualizacao(self):
+    def verificar_atualizacao(self, progresso=None):
         """Atualização sem instalador: consulta o manifesto (update_url),
         baixa o zip da nova versão, confere o SHA-256, extrai em staging e
         dispara um atualizador oculto que espera este processo fechar,
@@ -706,6 +884,8 @@ class Dock(QWidget):
         url = self.config.get("update_url", "").strip()
         if not url:
             return {"ok": False, "motivo": "update_url nao configurada no config.json"}
+        if progresso:
+            progresso("Consultando a versão mais recente…", 25)
         try:
             with urllib.request.urlopen(url, timeout=15) as resp:
                 manifesto = json.loads(resp.read().decode("utf-8"))
@@ -719,6 +899,8 @@ class Dock(QWidget):
         destino = RAIZ / "atualizacoes"
         destino.mkdir(exist_ok=True)
         arquivo = destino / f"carteirinha-dock-{nova}.zip"
+        if progresso:
+            progresso(f"Baixando a v{nova}…", 55)
         try:
             urllib.request.urlretrieve(manifesto["zip_url"], arquivo)
             esperado = str(manifesto.get("sha256", "")).lower()
@@ -742,6 +924,8 @@ class Dock(QWidget):
         except Exception as exc:
             registrar_log("ERRO", "Falha ao baixar/extrair atualização:\n" + traceback.format_exc())
             return {"ok": False, "motivo": f"falha ao baixar pacote: {exc}"}
+        if progresso:
+            progresso("Aplicando a atualização…", 90)
         atualizador = destino / "atualizar.ps1"
         atualizador.write_text(
             "param([int]$PidAntigo,[string]$Origem,[string]$Destino)\n"

@@ -1,7 +1,10 @@
 """Nucleo local: OCR + extracao + mensagem. Sem interface."""
+import base64
 import hashlib
+import io
 import json
 import os
+import urllib.request
 import re
 import sys
 import unicodedata
@@ -163,14 +166,30 @@ def carregar_config():
             "Estarei enviando aqui a sua carteirinha para caso precise entrar em contato "
             "referente a suporte ou assistências.\n"
             "OBS: Basta clicar na imagem para ter acesso ou baixar a sua carteirinha"
-        )
+        ),
+        "openai_api_key": "",
+        "openai_model": "gpt-4o-mini",
+        "usar_ia": True,
     }
     if CONFIG_PATH.exists():
         try:
             padrao.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
         except Exception:
             pass
+    raiz = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE
+    config_raiz = raiz / "config.json"
+    if config_raiz != CONFIG_PATH and config_raiz.exists():
+        try:
+            padrao.update(json.loads(config_raiz.read_text(encoding="utf-8")))
+        except Exception:
+            pass
     return padrao
+
+
+def salvar_config(config):
+    raiz = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE
+    (raiz / "config.json").write_text(
+        json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def imagem_da_area_de_transferencia():
@@ -231,6 +250,50 @@ def ocr_da_imagem(img) -> str:
         return pytesseract.image_to_string(img, lang="eng")
 
 
+
+
+def extrair_ia(img, config):
+    """Extrai os campos da carteirinha com a OpenAI (visao), usando a chave
+    configurada no app. Retorna dict no mesmo formato de extrair()."""
+    chave = (config.get("openai_api_key") or "").strip()
+    if not chave:
+        raise ValueError("Chave da OpenAI nao configurada.")
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode()
+    prompt = (
+        "Extraia os dados desta carteirinha de seguro auto e responda SOMENTE "
+        "com JSON valido, sem markdown, com as chaves: nome (nome completo do "
+        "segurado), seguradora, veiculo (modelo), placa, vencimento_1a "
+        "(dd/mm/aaaa ou vazio), forma_pagamento (ou vazio). "
+        "Nao invente: campo nao visivel fica vazio."
+    )
+    corpo = json.dumps({
+        "model": config.get("openai_model") or "gpt-4o-mini",
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": prompt},
+            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+        ]}],
+        "response_format": {"type": "json_object"},
+        "temperature": 0,
+    }).encode()
+    req = urllib.request.Request(
+        "https://api.openai.com/v1/chat/completions", data=corpo,
+        headers={"Authorization": f"Bearer {chave}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        dados = json.loads(resp.read().decode("utf-8"))
+    conteudo = dados["choices"][0]["message"]["content"]
+    bruto = json.loads(conteudo)
+    nome = str(bruto.get("nome", "")).strip()
+    return {
+        "nome": nome.split()[0].title() if nome else "",
+        "nome_completo": nome.title(),
+        "seguradora": str(bruto.get("seguradora", "")).strip().upper(),
+        "veiculo": str(bruto.get("veiculo", "")).strip().title(),
+        "placa": str(bruto.get("placa", "")).strip().upper().replace("-", ""),
+        "vencimento_1a": str(bruto.get("vencimento_1a", "")).strip(),
+        "forma_pagamento": str(bruto.get("forma_pagamento", "")).strip(),
+    }
 
 
 def montar_atlas(vencimento_1a: str, forma_pagamento: str, config=None) -> dict:

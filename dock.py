@@ -27,7 +27,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, Signal, QObject
+from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, Signal, QObject, QSize, QByteArray
 from PySide6.QtGui import QGuiApplication, QImage, QIcon, QPixmap, QPainter, QColor, QAction
 from PySide6.QtWidgets import (
     QApplication, QWidget, QFrame, QLabel, QPushButton, QLineEdit,
@@ -41,7 +41,7 @@ BASE = Path(__file__).resolve().parent
 RAIZ = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE
 LOG_DIR = RAIZ / "logs"
 LOG_ARQUIVO = LOG_DIR / "carteirinha-dock.log"
-VERSAO = "3.2.2"
+VERSAO = "3.3.0"
 
 
 def registrar_log(nivel, mensagem):
@@ -55,49 +55,90 @@ API_PORTA = 8765
 
 ESTILO = """
 QFrame#container {
-    background: rgba(16, 16, 20, 242);
-    border: 1px solid rgba(255, 255, 255, 26);
-    border-radius: 18px;
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(248,251,255,244), stop:1 rgba(226,240,250,240));
+    border: 1px solid rgba(255, 255, 255, 160);
+    border-radius: 20px;
 }
-QLabel { color: #f5f5f7; font-family: "Segoe UI"; background: transparent; }
-QLabel#status { color: #a1a1aa; font-size: 12px; }
+QLabel { color: #16202b; font-family: "Segoe UI"; background: transparent; }
+QLabel#status { color: #68707c; font-size: 12px; }
 QLabel#titulo { font-size: 14px; font-weight: 700; }
-QLabel#rotulo { color: #a1a1aa; font-size: 12px; }
+QLabel#rotulo { color: #7a8494; font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }
 QPushButton {
-    color: #e4e4e7; background: transparent;
-    border: 1px solid rgba(255,255,255,24); border-radius: 10px;
+    color: #26313f; background: rgba(255,255,255,120);
+    border: 1px solid rgba(120,150,180,45); border-radius: 11px;
     padding: 6px 12px; font-family: "Segoe UI"; font-size: 12px;
 }
-QPushButton:hover { background: rgba(255,255,255,18); }
-QPushButton:disabled { color: #71717a; }
-QPushButton#primario { background: #f5f5f7; color: #0c0c10; font-weight: 700; border: none; }
-QPushButton#primario:hover { background: #ffffff; }
-QPushButton#fechar { background: transparent; border: none; color: #a1a1aa; padding: 4px 8px; }
-QPushButton#fechar:hover { color: #ffffff; }
+QPushButton:hover { background: rgba(255,255,255,190); }
+QPushButton:disabled { color: #9aa5b1; }
+QPushButton#primario { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #1499d6, stop:1 #22b8e6); color: #ffffff; font-weight: 700; border: none; }
+QPushButton#primario:hover { background: #0f8ac4; }
+QPushButton#fechar { background: transparent; border: none; color: #68707c; padding: 4px 8px; }
+QPushButton#fechar:hover { color: #16202b; background: rgba(255,255,255,150); border-radius: 8px; }
 QLineEdit, QTextEdit {
-    color: #f5f5f7; background: rgba(255,255,255,8);
-    border: 1px solid rgba(255,255,255,18); border-radius: 10px;
+    color: #16202b; background: rgba(255,255,255,165);
+    border: 1px solid rgba(120,150,180,40); border-radius: 11px;
     padding: 6px 10px; font-family: "Segoe UI"; font-size: 13px;
-    selection-background-color: #3b82f6;
+    selection-background-color: #1499d6;
 }
-QLineEdit:focus, QTextEdit:focus { border: 1px solid rgba(255,255,255,90); }
+QLineEdit:focus, QTextEdit:focus { border: 1px solid rgba(20,153,214,170); background: rgba(255,255,255,220); }
 QComboBox {
-    color: #f5f5f7; background: rgba(255,255,255,8);
-    border: 1px solid rgba(255,255,255,18); border-radius: 10px;
+    color: #16202b; background: rgba(255,255,255,165);
+    border: 1px solid rgba(120,150,180,40); border-radius: 11px;
     padding: 6px 10px; font-family: "Segoe UI"; font-size: 13px;
 }
 QComboBox QAbstractItemView {
-    color: #f5f5f7; background: #17171d; border: 1px solid rgba(255,255,255,40);
-    selection-background-color: rgba(255,255,255,30);
+    color: #16202b; background: #f4f9fd; border: 1px solid rgba(120,150,180,60);
+    selection-background-color: rgba(20,153,214,45);
 }
-QLabel#atlas { color: #e4e4e7; font-size: 12px; }
-QCheckBox { color: #e4e4e7; font-family: "Segoe UI"; font-size: 12px; background: transparent; }
+QLabel#atlas { color: #26313f; font-size: 12px; }
+QCheckBox { color: #26313f; font-family: "Segoe UI"; font-size: 12px; background: transparent; }
 QProgressBar {
-    background: rgba(255,255,255,12); border: none; border-radius: 3px;
+    background: rgba(20,60,90,18); border: none; border-radius: 3px;
     height: 6px; text-align: center; color: transparent;
 }
-QProgressBar::chunk { background: #f5f5f7; border-radius: 3px; }
+QProgressBar::chunk { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #1499d6, stop:1 #22b8e6); border-radius: 3px; }
 """
+
+
+def icone(nome, cor="#334155", tamanho=16):
+    """Icone de linha (estilo Iconly) desenhado de SVG embutido, sem emoji."""
+    tracos = {
+        "scan": '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/>',
+        "chevron-up": '<path d="m6 15 6-6 6 6"/>',
+        "chevron-down": '<path d="m6 9 6 6 6-6"/>',
+        "settings": '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/>',
+        "x": '<path d="M6 6l12 12M18 6 6 18"/>',
+        "copy": '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/>',
+        "refresh": '<path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/>',
+        "file": '<path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4M9 13h6M9 17h6"/>',
+        "check": '<path d="m5 13 4 4L19 7"/>',
+        "alert": '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/>',
+        "card": '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/>',
+    }
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
+           f'fill="none" stroke="{cor}" stroke-width="1.8" '
+           f'stroke-linecap="round" stroke-linejoin="round">{tracos[nome]}</svg>')
+    try:
+        from PySide6.QtSvg import QSvgRenderer
+        render = QSvgRenderer(QByteArray(svg.encode()))
+        pix = QPixmap(tamanho * 2, tamanho * 2)
+        pix.fill(Qt.transparent)
+        pintor = QPainter(pix)
+        render.render(pintor)
+        pintor.end()
+        return QIcon(pix)
+    except Exception:
+        return QIcon()
+
+
+def botao_icone(texto, nome_icone, primario=False):
+    btn = QPushButton(texto)
+    btn.setIcon(icone(nome_icone, "#ffffff" if primario else "#334155"))
+    btn.setIconSize(QSize(15, 15))
+    btn.setCursor(Qt.PointingHandCursor)
+    if primario:
+        btn.setObjectName("primario")
+    return btn
 
 
 class Ponte(QObject):
@@ -194,12 +235,13 @@ class Dock(QWidget):
         raiz.setContentsMargins(0, 0, 0, 0)
         raiz.addWidget(self.container)
         layout = QVBoxLayout(self.container)
-        layout.setContentsMargins(18, 12, 18, 12)
-        layout.setSpacing(10)
+        layout.setContentsMargins(20, 14, 20, 14)
+        layout.setSpacing(12)
 
         topo = QHBoxLayout()
-        self.ponto = QLabel("●")
-        self.ponto.setStyleSheet("color:#4ade80; font-size:14px;")
+        self.ponto = QLabel()
+        self.ponto.setFixedSize(9, 9)
+        self._cor_ponto("#4ade80")
         textos = QVBoxLayout()
         textos.setSpacing(0)
         titulo = QLabel("Carteirinha → Mensagem")
@@ -208,15 +250,21 @@ class Dock(QWidget):
         self.status.setObjectName("status")
         textos.addWidget(titulo)
         textos.addWidget(self.status)
-        btn_ler = QPushButton("Ler print")
+        btn_ler = botao_icone("Ler print", "scan")
         btn_ler.clicked.connect(lambda: self.processar_manual())
-        self.btn_toggle = QPushButton("Abrir")
+        self.btn_toggle = botao_icone("Abrir", "chevron-up")
         self.btn_toggle.clicked.connect(self.alternar)
-        btn_config = QPushButton("⚙")
+        btn_config = QPushButton()
+        btn_config.setIcon(icone("settings"))
+        btn_config.setIconSize(QSize(16, 16))
+        btn_config.setCursor(Qt.PointingHandCursor)
         btn_config.setObjectName("fechar")
         btn_config.setToolTip("Configurações")
         btn_config.clicked.connect(self.abrir_configuracoes)
-        btn_fechar = QPushButton("✕")
+        btn_fechar = QPushButton()
+        btn_fechar.setIcon(icone("x"))
+        btn_fechar.setIconSize(QSize(15, 15))
+        btn_fechar.setCursor(Qt.PointingHandCursor)
         btn_fechar.setObjectName("fechar")
         btn_fechar.setToolTip("Minimizar para a bandeja")
         btn_fechar.clicked.connect(self.minimizar_bandeja)
@@ -231,7 +279,7 @@ class Dock(QWidget):
         self.painel = QWidget()
         painel_layout = QVBoxLayout(self.painel)
         painel_layout.setContentsMargins(0, 4, 0, 0)
-        painel_layout.setSpacing(8)
+        painel_layout.setSpacing(9)
         self.campos = {}
         for chave, rotulo in [("nome", "Nome"), ("seguradora", "Seguradora"),
                               ("veiculo", "Veículo"), ("placa", "Placa")]:
@@ -277,10 +325,9 @@ class Dock(QWidget):
         self.texto.setMinimumHeight(110)
         painel_layout.addWidget(self.texto, 1)
         botoes = QHBoxLayout()
-        btn_copiar = QPushButton("Copiar mensagem")
-        btn_copiar.setObjectName("primario")
+        btn_copiar = botao_icone("Copiar mensagem", "copy", primario=True)
         btn_copiar.clicked.connect(lambda: self.copiar())
-        btn_recolher = QPushButton("Recolher")
+        btn_recolher = botao_icone("Recolher", "chevron-down")
         btn_recolher.clicked.connect(self.recolher)
         aviso = QLabel("Confira antes de colar no WhatsApp.")
         aviso.setObjectName("status")
@@ -307,21 +354,21 @@ class Dock(QWidget):
         self.atlas_limite.setObjectName("status")
         painel_layout.addWidget(self.atlas_limite)
         botoes_atlas = QHBoxLayout()
-        btn_titulo = QPushButton("Copiar título ATLAS")
+        btn_titulo = botao_icone("Copiar título ATLAS", "copy")
         btn_titulo.clicked.connect(lambda: self.copiar_texto(self.atlas_titulo.text(), "Título ATLAS copiado."))
-        btn_comentario = QPushButton("Copiar comentário ATLAS")
+        btn_comentario = botao_icone("Copiar comentário ATLAS", "copy")
         btn_comentario.clicked.connect(lambda: self.copiar_texto(self.atlas_comentario.text(), "Comentário ATLAS copiado."))
         botoes_atlas.addWidget(btn_titulo)
         botoes_atlas.addWidget(btn_comentario)
         botoes_atlas.addStretch(1)
         painel_layout.addLayout(botoes_atlas)
         rodape = QHBoxLayout()
-        self.btn_erro = QPushButton("Ver erro completo")
+        self.btn_erro = botao_icone("Ver erro completo", "alert")
         self.btn_erro.clicked.connect(self.mostrar_erro_completo)
         self.btn_erro.hide()
-        btn_log = QPushButton("Copiar log")
+        btn_log = botao_icone("Copiar log", "file")
         btn_log.clicked.connect(self.copiar_log)
-        self.btn_atualizar = QPushButton("Buscar atualização")
+        self.btn_atualizar = botao_icone("Buscar atualização", "refresh")
         self.btn_atualizar.clicked.connect(self.buscar_atualizacao)
         versao_lbl = QLabel(f"v{VERSAO}")
         versao_lbl.setObjectName("status")
@@ -343,6 +390,10 @@ class Dock(QWidget):
         grip = QSizeGrip(self.container)
         grip.setFixedSize(16, 16)
         layout.addWidget(grip, 0, Qt.AlignRight | Qt.AlignBottom)
+
+    def _cor_ponto(self, cor):
+        self.ponto.setStyleSheet(
+            f"background:{cor}; border-radius:4px;")
 
     def _posicionar_inicial(self):
         area = QGuiApplication.primaryScreen().availableGeometry()
@@ -377,6 +428,7 @@ class Dock(QWidget):
         self.expandido = True
         self.painel.show()
         self.btn_toggle.setText("Recolher")
+        self.btn_toggle.setIcon(icone("chevron-down"))
         self._animar_para(640, 760)
         self.raise_()
         self.activateWindow()
@@ -387,6 +439,7 @@ class Dock(QWidget):
         self.expandido = False
         self.painel.hide()
         self.btn_toggle.setText("Abrir")
+        self.btn_toggle.setIcon(icone("chevron-up"))
         self._animar_para(560, 72)
 
     def mousePressEvent(self, evento):
@@ -449,7 +502,7 @@ class Dock(QWidget):
         if self.processando:
             return
         self.processando = True
-        self.ponto.setStyleSheet("color:#38bdf8; font-size:14px;")
+        self._cor_ponto("#38bdf8")
         self.status.setText("Print detectado. Lendo a carteirinha…" if automatico
                             else "Lendo a carteirinha…")
 
@@ -477,7 +530,7 @@ class Dock(QWidget):
 
     def _concluir(self, dados, automatico):
         self.processando = False
-        self.ponto.setStyleSheet("color:#4ade80; font-size:14px;")
+        self._cor_ponto("#4ade80")
         self.campos_valores = dados
         for chave, campo in self.campos.items():
             campo.setText(dados.get(chave, ""))
@@ -508,13 +561,13 @@ class Dock(QWidget):
             self.copiar(avisar=False)
             self.status.setText("Mensagem copiada. Confira antes de colar.")
             self.registrar_evento("carteirinha_pronta", resumo)
-            self.notificar("Carteirinha detectada ✓",
+            self.notificar("Carteirinha detectada",
                            (resumo + " — " if resumo else "") +
                            "mensagem já copiada. Confira e cole no WhatsApp.")
 
     def _falhar(self, erro):
         self.processando = False
-        self.ponto.setStyleSheet("color:#f87171; font-size:14px;")
+        self._cor_ponto("#f87171")
         self.status.setText("Não consegui ler o print. Veja o erro completo abaixo.")
         self.ultimo_erro = erro
         registrar_log("ERRO", "Falha no OCR:\n" + erro + "\nDiagnóstico:\n" + core.diagnostico_ocr())
@@ -528,10 +581,10 @@ class Dock(QWidget):
         texto = self.ultimo_erro or "Nenhum erro registrado nesta sessão."
         texto += "\n\n--- Diagnóstico OCR ---\n" + core.diagnostico_ocr()
         texto += f"\n\nLog completo: {LOG_ARQUIVO}"
-        dlg = QDialog(self)
+        dlg = QDialog(self, Qt.Dialog | Qt.WindowStaysOnTopHint)
         dlg.setWindowTitle("Erro completo — Carteirinha Dock")
         dlg.resize(760, 560)
-        dlg.setStyleSheet(ESTILO + "QDialog{background:#101014;}")
+        dlg.setStyleSheet(ESTILO + "QDialog{background:#eef5fb;}")
         lay = QVBoxLayout(dlg)
         caixa = QTextEdit()
         caixa.setReadOnly(True)
@@ -553,6 +606,7 @@ class Dock(QWidget):
         self.dialogo_erro = dlg
         dlg.show()
         dlg.raise_()
+        dlg.activateWindow()
 
     def copiar_log(self):
         try:
@@ -601,7 +655,7 @@ class Dock(QWidget):
         pix.fill(Qt.transparent)
         pintor = QPainter(pix)
         pintor.setRenderHint(QPainter.Antialiasing)
-        pintor.setBrush(QColor("#f5f5f7"))
+        pintor.setBrush(QColor("#1499d6"))
         pintor.setPen(Qt.NoPen)
         pintor.drawRoundedRect(4, 18, 56, 28, 14, 14)
         pintor.setBrush(QColor("#4ade80"))
@@ -651,10 +705,10 @@ class Dock(QWidget):
 
     # ---------- configuracoes ----------
     def abrir_configuracoes(self):
-        dlg = QDialog(self)
+        dlg = QDialog(self, Qt.Dialog | Qt.WindowStaysOnTopHint)
         dlg.setWindowTitle("Configurações — Carteirinha Dock")
         dlg.resize(520, 340)
-        dlg.setStyleSheet(ESTILO + "QDialog{background:#101014;}")
+        dlg.setStyleSheet(ESTILO + "QDialog{background:#eef5fb;}")
         lay = QVBoxLayout(dlg)
         lay.setContentsMargins(20, 16, 20, 16)
         lay.setSpacing(10)
@@ -712,6 +766,7 @@ class Dock(QWidget):
         self.dialogo_config = dlg
         dlg.show()
         dlg.raise_()
+        dlg.activateWindow()
 
     # ---------- mensagem ----------
     def atualizar_mensagem(self):

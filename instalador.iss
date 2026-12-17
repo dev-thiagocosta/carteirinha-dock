@@ -1,7 +1,7 @@
 ; Inno Setup: gera CarteirinhaDock-Setup.exe
 ; Compilar no Windows:  ISCC instalador.iss   (apos o PyInstaller)
 #define AppNome "Carteirinha Dock"
-#define AppVersao "3.2.2"
+#define AppVersao "3.3.0"
 #define AppExe "CarteirinhaDock.exe"
 
 [Setup]

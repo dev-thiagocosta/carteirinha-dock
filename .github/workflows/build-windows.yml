@@ -65,7 +65,7 @@ jobs:
         with:
           name: CarteirinhaDock
           path: |
-            dist-instalador/CarteirinhaDock-Setup.exe
+            dist-instalador/CarteirinhaDock-Setup-*.exe
             CarteirinhaDock-*.zip
             manifest.json
 
@@ -74,7 +74,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist-instalador/CarteirinhaDock-Setup.exe
+            dist-instalador/CarteirinhaDock-Setup-*.exe
             CarteirinhaDock-*.zip
             manifest.json
           generate_release_notes: true

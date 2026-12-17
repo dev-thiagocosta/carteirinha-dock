@@ -167,20 +167,21 @@ def carregar_config():
             "referente a suporte ou assistências.\n"
             "OBS: Basta clicar na imagem para ter acesso ou baixar a sua carteirinha"
         ),
+        "update_url": "https://github.com/dev-thiagocosta/carteirinha-dock/releases/latest/download/manifest.json",
         "openai_api_key": "",
         "openai_model": "gpt-4o-mini",
         "usar_ia": True,
     }
     if CONFIG_PATH.exists():
         try:
-            padrao.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+            padrao.update({k: v for k, v in json.loads(CONFIG_PATH.read_text(encoding="utf-8")).items() if v not in ("", None)})
         except Exception:
             pass
     raiz = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE
     config_raiz = raiz / "config.json"
     if config_raiz != CONFIG_PATH and config_raiz.exists():
         try:
-            padrao.update(json.loads(config_raiz.read_text(encoding="utf-8")))
+            padrao.update({k: v for k, v in json.loads(config_raiz.read_text(encoding="utf-8")).items() if v not in ("", None)})
         except Exception:
             pass
     return padrao

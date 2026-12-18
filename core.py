@@ -81,6 +81,20 @@ def extrair(texto_ocr: str) -> dict:
         placa = "".join(m.groups())
 
     nome = valor_apos_rotulo(ls, ["SEGURADO", "CLIENTE", "NOME", "PROPONENTE"])
+    if sem_acento(nome).upper().strip() in SEGURADORAS or \
+            sem_acento(nome).upper().strip() == seguradora:
+        nome = ""
+    if not nome:
+        for linha in ls:
+            palavras = linha.split()
+            norm_linha = sem_acento(linha).upper()
+            if len(palavras) >= 2 and all(p.isalpha() for p in palavras) and \
+                    not any(chave in norm_linha for chave in SEGURADORAS) and \
+                    not any(marca in norm_linha for marca in MARCAS) and \
+                    not any(r in norm_linha for r in
+                            ("SEGURO", "APOLICE", "VIGENCIA", "ASSISTENCIA", "CARTAO")):
+                nome = linha
+                break
     nome = re.sub(r"[^A-Za-zÀ-ÿ' ]", "", nome).strip()
     if len(nome.split()) < 2:
         nome = ""
@@ -171,6 +185,8 @@ def carregar_config():
         "openai_api_key": "",
         "openai_model": "gpt-4o-mini",
         "usar_ia": True,
+        "modelo_carteirinha": "Automático",
+        "modelos_personalizados": [],
     }
     if CONFIG_PATH.exists():
         try:
@@ -251,6 +267,57 @@ def ocr_da_imagem(img) -> str:
         return pytesseract.image_to_string(img, lang="eng")
 
 
+
+
+MODELOS = {
+    "Automático": {},
+    "Yelum": {"seguradora": "YELUM"},
+    "HDI": {"seguradora": "HDI"},
+    "Porto Seguro": {"seguradora": "PORTO SEGURO"},
+    "Azul": {"seguradora": "AZUL"},
+    "Allianz": {"seguradora": "ALLIANZ"},
+    "Tokio Marine": {"seguradora": "TOKIO MARINE"},
+    "Suhai": {"seguradora": "SUHAI"},
+    "Bradesco": {"seguradora": "BRADESCO"},
+}
+
+
+def pontuar(dados):
+    return sum(2 if dados.get(k) else 0 for k in ("nome", "seguradora", "veiculo", "placa")) \
+        + sum(1 if dados.get(k) else 0 for k in ("vencimento_1a", "forma_pagamento"))
+
+
+def ler_carteirinha(img, config=None):
+    """Tenta varias preparacoes de imagem e fica com a leitura mais completa.
+    O modelo escolhido fixa a seguradora esperada e ajuda o parser."""
+    config = config or {}
+    modelo = config.get("modelo_carteirinha", "Automático")
+    esperado = MODELOS.get(modelo, {}).get("seguradora", "")
+    for personalizado in config.get("modelos_personalizados", []):
+        if personalizado.get("nome") == modelo:
+            esperado = personalizado.get("seguradora", "").upper()
+    from PIL import ImageOps
+    variantes = [img]
+    cinza = img.convert("L")
+    variantes.append(ImageOps.autocontrast(cinza).convert("RGB"))
+    variantes.append(cinza.point(lambda p: 255 if p > 160 else 0).convert("RGB"))
+    variantes.append(ImageOps.invert(cinza).convert("RGB"))
+    melhor, melhor_pontos = {}, -1
+    for variante in variantes:
+        try:
+            dados = extrair(ocr_da_imagem(variante))
+        except Exception:
+            continue
+        if esperado and not dados.get("seguradora"):
+            dados["seguradora"] = esperado
+        pontos = pontuar(dados)
+        if pontos > melhor_pontos:
+            melhor, melhor_pontos = dados, pontos
+        if melhor_pontos >= 10:
+            break
+    if not melhor:
+        raise RuntimeError("OCR nao conseguiu ler o print.")
+    return melhor
 
 
 def extrair_ia(img, config):

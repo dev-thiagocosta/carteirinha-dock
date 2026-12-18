@@ -32,7 +32,7 @@ from PySide6.QtGui import QGuiApplication, QImage, QIcon, QPixmap, QPainter, QCo
 from PySide6.QtWidgets import (
     QApplication, QWidget, QFrame, QLabel, QPushButton, QLineEdit,
     QTextEdit, QHBoxLayout, QVBoxLayout, QSizeGrip, QComboBox, QDialog,
-    QProgressBar, QCheckBox, QSystemTrayIcon, QMenu,
+    QProgressBar, QCheckBox, QSystemTrayIcon, QMenu, QScrollArea,
 )
 
 import core
@@ -41,7 +41,7 @@ BASE = Path(__file__).resolve().parent
 RAIZ = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE
 LOG_DIR = RAIZ / "logs"
 LOG_ARQUIVO = LOG_DIR / "carteirinha-dock.log"
-VERSAO = "3.3.1"
+VERSAO = "3.4.0"
 
 
 def registrar_log(nivel, mensagem):
@@ -106,7 +106,7 @@ def icone(nome, cor="#334155", tamanho=16):
         "scan": '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/>',
         "chevron-up": '<path d="m6 15 6-6 6 6"/>',
         "chevron-down": '<path d="m6 9 6 6 6-6"/>',
-        "settings": '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/>',
+        "settings": '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>',
         "x": '<path d="M6 6l12 12M18 6 6 18"/>',
         "copy": '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/>',
         "refresh": '<path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/>',
@@ -280,6 +280,16 @@ class Dock(QWidget):
         painel_layout = QVBoxLayout(self.painel)
         painel_layout.setContentsMargins(0, 4, 0, 0)
         painel_layout.setSpacing(9)
+        linha_modelo = QHBoxLayout()
+        label_modelo = QLabel("Modelo")
+        label_modelo.setObjectName("rotulo")
+        label_modelo.setFixedWidth(86)
+        self.campo_modelo = QComboBox()
+        self._recarregar_modelos()
+        self.campo_modelo.currentTextChanged.connect(self._modelo_mudou)
+        linha_modelo.addWidget(label_modelo)
+        linha_modelo.addWidget(self.campo_modelo, 1)
+        painel_layout.addLayout(linha_modelo)
         self.campos = {}
         for chave, rotulo in [("nome", "Nome"), ("seguradora", "Seguradora"),
                               ("veiculo", "Veículo"), ("placa", "Placa")]:
@@ -354,9 +364,9 @@ class Dock(QWidget):
         self.atlas_limite.setObjectName("status")
         painel_layout.addWidget(self.atlas_limite)
         botoes_atlas = QHBoxLayout()
-        btn_titulo = botao_icone("Copiar título ATLAS", "copy")
+        btn_titulo = botao_icone("Título ATLAS", "copy")
         btn_titulo.clicked.connect(lambda: self.copiar_texto(self.atlas_titulo.text(), "Título ATLAS copiado."))
-        btn_comentario = botao_icone("Copiar comentário ATLAS", "copy")
+        btn_comentario = botao_icone("Comentário ATLAS", "copy")
         btn_comentario.clicked.connect(lambda: self.copiar_texto(self.atlas_comentario.text(), "Comentário ATLAS copiado."))
         botoes_atlas.addWidget(btn_titulo)
         botoes_atlas.addWidget(btn_comentario)
@@ -366,9 +376,11 @@ class Dock(QWidget):
         self.btn_erro = botao_icone("Ver erro completo", "alert")
         self.btn_erro.clicked.connect(self.mostrar_erro_completo)
         self.btn_erro.hide()
-        btn_log = botao_icone("Copiar log", "file")
+        btn_log = botao_icone("", "file")
+        btn_log.setToolTip("Copiar log")
         btn_log.clicked.connect(self.copiar_log)
-        self.btn_atualizar = botao_icone("Buscar atualização", "refresh")
+        self.btn_atualizar = botao_icone("Atualizar", "refresh")
+        self.btn_atualizar.setToolTip("Buscar atualização")
         self.btn_atualizar.clicked.connect(self.buscar_atualizacao)
         versao_lbl = QLabel(f"v{VERSAO}")
         versao_lbl.setObjectName("status")
@@ -384,12 +396,42 @@ class Dock(QWidget):
         self.barra_atualizacao.setTextVisible(False)
         self.barra_atualizacao.hide()
         painel_layout.addWidget(self.barra_atualizacao)
-        layout.addWidget(self.painel, 1)
-        self.painel.hide()
+        self.rolagem = QScrollArea()
+        self.rolagem.setWidgetResizable(True)
+        self.rolagem.setFrameShape(QFrame.NoFrame)
+        self.rolagem.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.rolagem.setStyleSheet(
+            "QScrollArea{background:transparent;border:none;}"
+            "QScrollBar:vertical{background:transparent;width:8px;}"
+            "QScrollBar::handle:vertical{background:#bae6fd;border-radius:4px;}"
+            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}")
+        self.painel.setStyleSheet("background:transparent;")
+        self.rolagem.setWidget(self.painel)
+        layout.addWidget(self.rolagem, 1)
+        self.rolagem.hide()
 
         grip = QSizeGrip(self.container)
         grip.setFixedSize(16, 16)
         layout.addWidget(grip, 0, Qt.AlignRight | Qt.AlignBottom)
+
+    def _recarregar_modelos(self):
+        atual = self.config.get("modelo_carteirinha", "Automático")
+        nomes = list(core.MODELOS.keys()) + [
+            m.get("nome", "") for m in self.config.get("modelos_personalizados", [])
+            if m.get("nome")]
+        self.campo_modelo.blockSignals(True)
+        self.campo_modelo.clear()
+        self.campo_modelo.addItems(nomes)
+        self.campo_modelo.setCurrentText(atual if atual in nomes else "Automático")
+        self.campo_modelo.blockSignals(False)
+
+    def _modelo_mudou(self, nome):
+        self.config["modelo_carteirinha"] = nome
+        try:
+            core.salvar_config(self.config)
+        except Exception:
+            pass
+        self.status.setText(f"Modelo de carteirinha: {nome}")
 
     def _cor_ponto(self, cor):
         self.ponto.setStyleSheet(
@@ -426,10 +468,12 @@ class Dock(QWidget):
         if self.expandido:
             return
         self.expandido = True
-        self.painel.show()
+        self.rolagem.show()
         self.btn_toggle.setText("Recolher")
         self.btn_toggle.setIcon(icone("chevron-down"))
-        self._animar_para(640, 760)
+        area = QGuiApplication.primaryScreen().availableGeometry()
+        self._animar_para(min(620, area.width() - 16),
+                          min(780, area.height() - 24))
         self.raise_()
         self.activateWindow()
 
@@ -437,7 +481,7 @@ class Dock(QWidget):
         if not self.expandido:
             return
         self.expandido = False
-        self.painel.hide()
+        self.rolagem.hide()
         self.btn_toggle.setText("Abrir")
         self.btn_toggle.setIcon(icone("chevron-up"))
         self._animar_para(560, 72)
@@ -509,7 +553,7 @@ class Dock(QWidget):
         def trabalho():
             try:
                 try:
-                    dados = core.extrair(core.ocr_da_imagem(img))
+                    dados = core.ler_carteirinha(img, self.config)
                 except Exception:
                     dados = {}
                 faltando = [c for c in ("nome", "seguradora", "veiculo", "placa")
@@ -655,7 +699,7 @@ class Dock(QWidget):
         pix.fill(Qt.transparent)
         pintor = QPainter(pix)
         pintor.setRenderHint(QPainter.Antialiasing)
-        pintor.setBrush(QColor("#1499d6"))
+        pintor.setBrush(QColor("#0ea5e9"))
         pintor.setPen(Qt.NoPen)
         pintor.drawRoundedRect(4, 18, 56, 28, 14, 14)
         pintor.setBrush(QColor("#4ade80"))
@@ -737,6 +781,24 @@ class Dock(QWidget):
         campo_modelo.addItems(["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"])
         campo_modelo.setCurrentText(self.config.get("openai_model", "gpt-4o-mini"))
         lay.addWidget(campo_modelo)
+        rotulo_novo = QLabel("Novo modelo de carteirinha")
+        rotulo_novo.setObjectName("rotulo")
+        lay.addWidget(rotulo_novo)
+        linha_novo = QHBoxLayout()
+        campo_novo_nome = QLineEdit()
+        campo_novo_nome.setPlaceholderText("Nome do modelo")
+        campo_novo_seg = QLineEdit()
+        campo_novo_seg.setPlaceholderText("Seguradora")
+        linha_novo.addWidget(campo_novo_nome, 1)
+        linha_novo.addWidget(campo_novo_seg, 1)
+        lay.addLayout(linha_novo)
+        ajuda_modelo = QLabel("Modelos prontos no painel: Automático, Yelum, HDI, Porto, "
+                              "Azul, Allianz, Tokio, Suhai e Bradesco. O modelo fixa a "
+                              "seguradora esperada e o OCR testa várias preparações da "
+                              "imagem, ficando com a leitura mais completa.")
+        ajuda_modelo.setObjectName("status")
+        ajuda_modelo.setWordWrap(True)
+        lay.addWidget(ajuda_modelo)
         chk_ia = QCheckBox("Usar IA quando o OCR não ler todos os campos")
         chk_ia.setChecked(bool(self.config.get("usar_ia", True)))
         lay.addWidget(chk_ia)
@@ -749,8 +811,17 @@ class Dock(QWidget):
             self.config["openai_api_key"] = campo_chave.text().strip()
             self.config["openai_model"] = campo_modelo.currentText().strip() or "gpt-4o-mini"
             self.config["usar_ia"] = chk_ia.isChecked()
+            if campo_novo_nome.text().strip():
+                modelos = self.config.get("modelos_personalizados", [])
+                modelos = [m for m in modelos
+                           if m.get("nome") != campo_novo_nome.text().strip()]
+                modelos.append({"nome": campo_novo_nome.text().strip(),
+                                "seguradora": campo_novo_seg.text().strip().upper()})
+                self.config["modelos_personalizados"] = modelos
+                self.config["modelo_carteirinha"] = campo_novo_nome.text().strip()
             try:
                 core.salvar_config(self.config)
+                self._recarregar_modelos()
                 self.status.setText("Configurações salvas.")
                 registrar_log("INFO", "Configuracoes salvas (chave OpenAI "
                               + ("definida" if self.config["openai_api_key"] else "vazia") + ").")

@@ -4,7 +4,7 @@ from pathlib import Path
 
 base = Path(SPECPATH)
 
-datas = [(str(base / "config.json"), ".")]
+datas = [(str(base / "config.json"), "."), (str(base / "icone.png"), ".")]
 if (base / "tessdata").exists():
     datas.append((str(base / "tessdata"), "tessdata"))
 if (base / "tesseract").exists():
@@ -27,6 +27,7 @@ exe = EXE(
     name="CarteirinhaDock",
     debug=False, strip=False, upx=False,
     console=False,          # sem terminal, sem .bat
+    icon=str(base / "icone.ico"),
     disable_windowed_traceback=False,
 )
 coll = COLLECT(

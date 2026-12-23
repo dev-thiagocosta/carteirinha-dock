@@ -27,8 +27,8 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, Signal, QObject, QSize, QByteArray
-from PySide6.QtGui import QGuiApplication, QImage, QIcon, QPixmap, QPainter, QColor, QAction
+from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, Signal, QObject, QSize, QByteArray, QRect, QPoint
+from PySide6.QtGui import QGuiApplication, QImage, QIcon, QPixmap, QPainter, QColor, QAction, QPen, QFont, QCursor
 from PySide6.QtWidgets import (
     QApplication, QWidget, QFrame, QLabel, QPushButton, QLineEdit,
     QTextEdit, QHBoxLayout, QVBoxLayout, QSizeGrip, QComboBox, QDialog,
@@ -41,7 +41,7 @@ BASE = Path(__file__).resolve().parent
 RAIZ = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE
 LOG_DIR = RAIZ / "logs"
 LOG_ARQUIVO = LOG_DIR / "carteirinha-dock.log"
-VERSAO = "3.4.0"
+VERSAO = "3.5.0"
 
 
 def registrar_log(nivel, mensagem):
@@ -148,6 +148,7 @@ class Ponte(QObject):
     comando = Signal(str)
     config_alterada = Signal()
     atualizacao = Signal(str, int)
+    recorte = Signal()
 
 
 class Toast(QWidget):
@@ -180,6 +181,152 @@ class Toast(QWidget):
         self._ao_clicar()
 
 
+class RecorteInteligente(QWidget):
+    """Tela cheia: arraste para recortar a carteirinha. Esc cancela."""
+    def __init__(self, dock):
+        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.dock = dock
+        tela = QGuiApplication.primaryScreen()
+        self.setGeometry(tela.geometry())
+        self.fundo = tela.grabWindow(0)
+        self.inicio = None
+        self.atual = None
+        self.setCursor(Qt.CrossCursor)
+        self.setMouseTracking(True)
+
+    def paintEvent(self, _evento):
+        pintor = QPainter(self)
+        pintor.drawPixmap(0, 0, self.fundo)
+        pintor.fillRect(self.rect(), QColor(8, 20, 35, 130))
+        if self.inicio and self.atual:
+            ret = QRect(self.inicio, self.atual).normalized()
+            pintor.drawPixmap(ret, self.fundo, ret)
+            pintor.setPen(QPen(QColor("#38bdf8"), 2))
+            pintor.drawRect(ret)
+            pintor.setPen(QColor("white"))
+            pintor.setFont(QFont("Segoe UI", 11, QFont.Bold))
+            pintor.drawText(ret.x(), max(18, ret.y() - 8),
+                            f"{ret.width()} x {ret.height()}  —  solte para ler")
+        else:
+            pintor.setPen(QColor("white"))
+            pintor.setFont(QFont("Segoe UI", 14, QFont.Bold))
+            pintor.drawText(self.rect(), Qt.AlignTop | Qt.AlignHCenter,
+                            "\nArraste sobre a carteirinha para recortar e ler   ·   Esc cancela")
+
+    def mousePressEvent(self, evento):
+        if evento.button() == Qt.LeftButton:
+            self.inicio = evento.position().toPoint()
+            self.atual = self.inicio
+
+    def mouseMoveEvent(self, evento):
+        if self.inicio:
+            self.atual = evento.position().toPoint()
+            self.update()
+
+    def mouseReleaseEvent(self, evento):
+        if evento.button() != Qt.LeftButton or not self.inicio:
+            return
+        ret = QRect(self.inicio, evento.position().toPoint()).normalized()
+        self.close()
+        if ret.width() < 30 or ret.height() < 20:
+            return
+        # converte o recorte para imagem PIL e le
+        recorte = self.fundo.copy(ret).toImage().convertToFormat(QImage.Format_RGBA8888)
+        from PIL import Image
+        img = Image.frombytes("RGBA", (recorte.width(), recorte.height()),
+                              bytes(recorte.bits())).convert("RGB")
+        self.dock._recorte_pronto(img, QCursor.pos())
+
+    def keyPressEvent(self, evento):
+        if evento.key() == Qt.Key_Escape:
+            self.close()
+
+
+class MenuRadial(QWidget):
+    """Roda de opcoes estilo print: clique no setor para copiar."""
+    def __init__(self, dock, centro, opcoes, titulo):
+        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.dock = dock
+        self.opcoes = opcoes  # [(rotulo, sub, acao)]
+        self.titulo = titulo
+        self.raio = 190
+        self.centro_raio = 74
+        lado = self.raio * 2 + 24
+        self.setFixedSize(lado, lado)
+        tela = QGuiApplication.primaryScreen().availableGeometry()
+        x = min(max(tela.left(), centro.x() - lado // 2), tela.right() - lado)
+        y = min(max(tela.top(), centro.y() - lado // 2), tela.bottom() - lado)
+        self.move(x, y)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setMouseTracking(True)
+        self.hover = -1
+
+    def _setor(self, pos):
+        import math
+        dx = pos.x() - self.width() / 2
+        dy = pos.y() - self.height() / 2
+        dist = math.hypot(dx, dy)
+        if dist < self.centro_raio or dist > self.raio:
+            return -1
+        ang = (math.degrees(math.atan2(-dy, dx)) + 360) % 360
+        passo = 360 / len(self.opcoes)
+        return int(((90 - ang) % 360) // passo)
+
+    def paintEvent(self, _evento):
+        import math
+        pintor = QPainter(self)
+        pintor.setRenderHint(QPainter.Antialiasing)
+        c = self.width() / 2
+        passo = 360 / len(self.opcoes)
+        for i, (rotulo, sub, _acao) in enumerate(self.opcoes):
+            inicio = 90 - i * passo
+            cor = QColor("#0ea5e9") if i == self.hover else QColor(38, 42, 48, 245)
+            pintor.setBrush(cor)
+            pintor.setPen(QPen(QColor(12, 14, 18), 3))
+            ret = QRect(int(c - self.raio), int(c - self.raio),
+                        self.raio * 2, self.raio * 2)
+            pintor.drawPie(ret, int((inicio - passo) * 16), int(passo * 16))
+            meio = math.radians(inicio - passo / 2)
+            tx = c + (self.raio + self.centro_raio) / 2 * math.cos(meio)
+            ty = c - (self.raio + self.centro_raio) / 2 * math.sin(meio)
+            pintor.setPen(QColor("white"))
+            pintor.setFont(QFont("Segoe UI", 11, QFont.Bold))
+            pintor.drawText(QRect(int(tx - 62), int(ty - 22), 124, 24),
+                            Qt.AlignCenter, rotulo)
+            pintor.setFont(QFont("Segoe UI", 8))
+            pintor.setPen(QColor(255, 255, 255, 170))
+            pintor.drawText(QRect(int(tx - 62), int(ty + 2), 124, 18),
+                            Qt.AlignCenter, sub)
+        pintor.setBrush(QColor(30, 33, 39, 250))
+        pintor.setPen(QPen(QColor(12, 14, 18), 3))
+        pintor.drawEllipse(QRect(int(c - self.centro_raio), int(c - self.centro_raio),
+                                 self.centro_raio * 2, self.centro_raio * 2))
+        pintor.setPen(QColor("white"))
+        pintor.setFont(QFont("Segoe UI", 10, QFont.Bold))
+        pintor.drawText(QRect(int(c - 70), int(c - 30), 140, 44),
+                        Qt.AlignCenter | Qt.TextWordWrap, self.titulo)
+        pintor.setFont(QFont("Segoe UI", 8))
+        pintor.setPen(QColor(255, 255, 255, 160))
+        pintor.drawText(QRect(int(c - 70), int(c + 16), 140, 18),
+                        Qt.AlignCenter, "Esc fecha")
+
+    def mouseMoveEvent(self, evento):
+        setor = self._setor(evento.position().toPoint())
+        if setor != self.hover:
+            self.hover = setor
+            self.update()
+
+    def mousePressEvent(self, evento):
+        setor = self._setor(evento.position().toPoint())
+        self.close()
+        if 0 <= setor < len(self.opcoes):
+            self.opcoes[setor][2]()
+
+    def keyPressEvent(self, evento):
+        if evento.key() == Qt.Key_Escape:
+            self.close()
+
+
 class Dock(QWidget):
     def __init__(self):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
@@ -202,6 +349,7 @@ class Dock(QWidget):
         self.ponte.comando.connect(self._executar_comando)
         self.ponte.config_alterada.connect(self._recarregar_config)
         self.ponte.atualizacao.connect(self._progresso_atualizacao)
+        self.ponte.recorte.connect(self.abrir_recorte)
 
         self._montar()
         self._iniciar_bandeja()
@@ -246,7 +394,7 @@ class Dock(QWidget):
         textos.setSpacing(0)
         titulo = QLabel("Carteirinha → Mensagem")
         titulo.setObjectName("titulo")
-        self.status = QLabel("Aguardando print… Win+Shift+S")
+        self.status = QLabel("Segure C + botão direito para recortar e ler")
         self.status.setObjectName("status")
         textos.addWidget(titulo)
         textos.addWidget(self.status)
@@ -532,6 +680,56 @@ class Dock(QWidget):
             self.registrar_evento("print_detectado", f"Imagem nova {img.width}x{img.height}.")
             self._processar(img, automatico=True)
 
+    def abrir_recorte(self):
+        self._recorte = RecorteInteligente(self)
+        self._recorte.show()
+        self._recorte.raise_()
+        self._recorte.activateWindow()
+
+    def _recorte_pronto(self, img, centro):
+        self.status.setText("Recorte feito. Lendo a carteirinha…")
+        self.notificar("Lendo o recorte", "Um instante…")
+        def trabalho():
+            try:
+                try:
+                    dados = core.ler_carteirinha(img, self.config)
+                except Exception:
+                    dados = {}
+                faltando = [c for c in ("nome", "seguradora", "veiculo", "placa")
+                            if not dados.get(c)]
+                if faltando and self.config.get("usar_ia", True) and \
+                        (self.config.get("openai_api_key") or "").strip():
+                    ia = core.extrair_ia(img, self.config)
+                    for chave, valor in ia.items():
+                        if valor and not dados.get(chave):
+                            dados[chave] = valor
+                self.ponte.ocr_pronto.emit({**dados, "_radial": True,
+                                            "_x": centro.x(), "_y": centro.y()}, False)
+            except Exception:
+                self.ponte.ocr_erro.emit(traceback.format_exc())
+        threading.Thread(target=trabalho, daemon=True).start()
+
+    def _mostrar_radial(self, dados):
+        centro = QPoint(dados.get("_x", 400), dados.get("_y", 400))
+        resumo = " · ".join(x for x in [dados.get("nome"), dados.get("seguradora"),
+                                         dados.get("placa")] if x) or "Carteirinha"
+        opcoes = [
+            ("Mensagem", "WhatsApp", lambda: self.copiar()),
+            ("Título ATLAS", "copiar", lambda: self.copiar_texto(
+                self.atlas_titulo.text(), "Título ATLAS copiado.")),
+            ("Comentário", "ATLAS", lambda: self.copiar_texto(
+                self.atlas_comentario.text(), "Comentário ATLAS copiado.")),
+            ("Abrir painel", "conferir", lambda: self.expandir()),
+            ("Mensagem + ATLAS", "título depois", lambda: (
+                self.copiar(), self.status.setText(
+                    "Mensagem copiada. Título ATLAS: " + self.atlas_titulo.text()))),
+            ("Cancelar", "Esc", lambda: None),
+        ]
+        self._radial = MenuRadial(self, centro, opcoes, resumo)
+        self._radial.show()
+        self._radial.raise_()
+        self._radial.activateWindow()
+
     def processar_manual(self):
         img = self._imagem_clipboard()
         if img is None:
@@ -593,6 +791,10 @@ class Dock(QWidget):
             self.registrar_evento("print_ignorado", "Sem seguradora nem placa.")
             self.notificar("Print detectado",
                            "Não identifiquei seguradora nem placa. Se era carteirinha, clique para conferir.")
+            return
+        if dados.get("_radial"):
+            self._mostrar_radial(dados)
+            self.status.setText("Escolha na roda o que copiar.")
             return
         self.expandir()
         if faltando:
@@ -909,6 +1111,31 @@ class Dock(QWidget):
                 {"<ctrl>+<shift>+m": lambda: self.ponte.comando.emit("ler")})
             listener.daemon = True
             listener.start()
+            # segurar C + clique direito = recorte inteligente
+            estado = {"c": False}
+            def ao_teclar(tecla):
+                try:
+                    if tecla.char and tecla.char.lower() == "c":
+                        estado["c"] = True
+                except Exception:
+                    pass
+            def ao_soltar(tecla):
+                try:
+                    if tecla.char and tecla.char.lower() == "c":
+                        estado["c"] = False
+                except Exception:
+                    pass
+            from pynput import mouse as pynput_mouse
+            def ao_clicar(_x, _y, botao, pressionado):
+                if pressionado and estado["c"] and botao == pynput_mouse.Button.right:
+                    self.ponte.recorte.emit()
+            kb = keyboard.Listener(on_press=ao_teclar, on_release=ao_soltar)
+            kb.daemon = True
+            kb.start()
+            ms = pynput_mouse.Listener(on_click=ao_clicar)
+            ms.daemon = True
+            ms.start()
+            self._listeners = (kb, ms)
         except Exception:
             pass
 
